@@ -1,0 +1,24 @@
+# Windows アプリとビルド生成物
+node_modules/
+LabPapers.exe
+app.ico
+*.pdb
+*.zip
+*.log
+Thumbs.db
+Desktop.ini
+
+# 個人設定・論文・検索結果
+.env
+.env.*
+.npmrc
+personal.mode
+settings.json
+engine.txt
+data/
+reports/
+downloads/
+*.pdf
+issue.json
+.vs/
+.vscode/

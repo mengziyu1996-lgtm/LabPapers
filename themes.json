@@ -1,0 +1,17 @@
+[
+  {
+    "id": "ro",
+    "query": "\"reverse osmosis\" AND membrane AND (\"molecular dynamics\" OR \"molecular simulation\" OR \"computational fluid dynamics\" OR simulation)",
+    "name": "逆浸透膜シミュレーション"
+  },
+  {
+    "id": "ai",
+    "query": "(\"materials discovery\" OR \"materials design\" OR \"materials property prediction\" OR \"materials informatics\") AND (\"machine learning\" OR \"generative AI\" OR \"graph neural network\" OR \"deep learning\")",
+    "name": "AI for Materials"
+  },
+  {
+    "id": "agents",
+    "query": "(\"materials science\" OR \"materials discovery\" OR \"materials design\" OR \"materials research\") AND (\"AI agent\" OR \"LLM agent\" OR \"multi-agent\" OR \"agentic\" OR \"autonomous agent\")",
+    "name": "Agent for Materials"
+  }
+]
