@@ -252,9 +252,16 @@ function usable(paper, from, to) {
   return validDate(paper.date) && paper.date >= from && paper.date <= to;
 }
 
+// 0 正式记录，1 其他预印本，2 arXiv。开放副本的下载地址不能决定论文的出版类型。
+export function publicationTier(p) {
+  const doi = normalizeDoi(p.doi) || normalizeDoi(p.url);
+  if (doi.startsWith('10.48550/arxiv.') || /\barxiv\b/i.test(p.venue) ||
+      (!doi && /^https?:\/\/(?:[\w-]+\.)*arxiv\.org\/(?:abs|pdf|html)\//i.test(p.url))) return 2;
+  return p.type === 'preprint' || /\b(?:chemrxiv|biorxiv|medrxiv)\b/i.test(p.venue) ? 1 : 0;
+}
+
 function typeAllowed(p, includePreprints, includeReviews) {
-  if (!includePreprints && (p.type === 'preprint' || /^10\.48550\/arxiv\./i.test(p.doi) ||
-      /\b(?:arxiv|chemrxiv|biorxiv|medrxiv)\b/i.test(p.venue))) return false;
+  if (!includePreprints && publicationTier(p)) return false;
   // Crossref 没有统一的综述类型，补充高置信度的题名标记。
   if (!includeReviews && (p.type === 'review' ||
       /\b(?:review of|(?:systematic|scoping|narrative|comprehensive|a|an) review|meta[- ]analysis|literature survey)\b|\breview\.?$/i.test(p.title))) return false;
@@ -265,6 +272,7 @@ const titleKey = value => String(value ?? '').normalize('NFKC').toLowerCase().re
 export async function searchMaterials({
   now = new Date(), perTopic = 24, topics = defaultTopics, onProgress = () => {}, history = [],
   months = 12, fromDate = '', toDate = '', includePreprints = true, includeReviews = true, language = 'zh', databases,
+  preferPublished = false,
 } = {}) {
   const tr = translations(language);
   if (!Number.isInteger(perTopic) || perTopic < 1 || perTopic > 100) {
@@ -307,13 +315,15 @@ export async function searchMaterials({
           : error instanceof TypeError ? tr('连接失败，请检查网络', 'ネットワーク接続を確認してください') : error.message;
         warnings.push(label + tr(' 检索失败（', ' の検索に失敗しました（') + reason + '）。');
       }
-      if (group.size >= perTopic) break;
+      if (group.size >= perTopic &&
+          (!preferPublished || [...group.values()].filter(p => !publicationTier(p)).length >= perTopic)) break;
     }
     // 在候选池中兼顾检索相关度与可读性，保留没有公开 PDF 的高相关结果。
     const candidates = [...group.values()].map((p, rank) => ({
-      p, order: rank - (p.pdfUrls.length ? perTopic * 0.65 : 0) + (p.abstract.length < 160 ? perTopic : 0),
+      p, tier: preferPublished ? publicationTier(p) : 0,
+      order: rank - (p.pdfUrls.length ? perTopic * 0.65 : 0) + (p.abstract.length < 160 ? perTopic : 0),
     }));
-    papers.push(...candidates.sort((a, b) => a.order - b.order).slice(0, perTopic).map(c => c.p));
+    papers.push(...candidates.sort((a, b) => a.tier - b.tier || a.order - b.order).slice(0, perTopic).map(c => c.p));
     if (!group.size) warnings.push(name + tr(' 未找到符合条件且附有摘要的新记录。', ' に該当する抄録付きの新しい文献は見つかりませんでした。'));
   }
   return { from, to, papers, warnings };

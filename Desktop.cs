@@ -15,9 +15,16 @@ using System.Threading;
 using System.Collections.Generic;
 using Forms=System.Windows.Forms;
 
+class BodyPassage {
+    public string id,section,label,original,translation;
+    public int page;
+}
 class Paper {
     public string title,titleZh,abstractText,topicName,topic,venue,doi,url,date,type,why,innovation,translation,pdf,pdfSource,pdfWarning,copyNote,headingSource;
     public string @abstract { get; set; }
+    public string abstractEn;
+    public string bodyState,bodyNotice;
+    public BodyPassage[] bodyTranslations;
     public string[] headings,outline,authors;
     public int pages;
     public string Area { get {return !String.IsNullOrWhiteSpace(topicName)?topicName:topic=="ro"?"RO 膜模拟":topic=="ai"?"AI for Materials":"Agent for Materials";} }
@@ -41,6 +48,7 @@ partial class Reader:Window {
     ComboBox dates;
     StackPanel cards=new StackPanel(), detail=new StackPanel();
     ScrollViewer paperScroll;
+    TextBlock bodyHeading;
     TextBlock state,range,small;
     Button run;
     Issue issue;
@@ -115,7 +123,9 @@ partial class Reader:Window {
             Closed+=delegate{notify.Visible=false;notify.Dispose();};
             var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
             timer.Tick+=delegate{
-                if(wake!=null&&wake.WaitOne(0)){WindowState=WindowState.Normal;Activate();if(!editing)Generate();}
+                if(wake!=null&&wake.WaitOne(0)){WindowState=WindowState.Normal;Activate();}
+                if(!editing&&!busy&&delivered!=null&&delivered.WaitOne(0))PresentScheduled();
+                if(!editing&&!busy&&requested!=null&&requested.WaitOne(0))Generate();
                 if(!Personal&&!busy&&!editing&&cfg.timer&&autoDay!=Current()&&DateTime.Today.DayOfWeek!=DayOfWeek.Saturday&&DateTime.Today.DayOfWeek!=DayOfWeek.Sunday&&DateTime.Now.ToString("HH:mm")==cfg.time){
                     autoDay=Current();Generate();
                 }
@@ -170,17 +180,33 @@ partial class Reader:Window {
         Place(body,page,1,0);Place(layout,body,0,2);
         var status=Split(0);status.Margin=new Thickness(25,0,25,0);
         state=Txt("",12,Muted);state.TextWrapping=TextWrapping.NoWrap;state.TextTrimming=TextTrimming.CharacterEllipsis;
-        small=Txt(Personal?T("平日  ·  12:00 JST","周一至周五  ·  12:00 JST"):cfg.timer?T("起動中の平日  ·  ","工作日运行中  ·  ")+cfg.time:T("手動実行","手动运行"),12,Muted);
+        small=Txt(Personal?T("Windows  ·  任意設定","Windows  ·  可选定时启动"):cfg.timer?T("起動中の平日  ·  ","工作日运行中  ·  ")+cfg.time:T("アプリ内の予約なし","应用内未设定时"),12,Muted);
         Place(status,state,0,0);Place(status,small,1,0);Place(layout,status,0,3);
         Reload();
     }
+    // Adding a translation to an older issue must not change its reading-list date.
+    static DateTime IssueTime(string file){
+        try{
+            using(var reader=File.OpenText(file)){
+                var header=new char[512];
+                var text=new string(header,0,reader.Read(header,0,header.Length));
+                var stamp=System.Text.RegularExpressions.Regex.Match(text,@"""createdAt""\s*:\s*""([^""]+)""");
+                DateTimeOffset time;
+                if(stamp.Success&&DateTimeOffset.TryParse(stamp.Groups[1].Value,out time))return time.LocalDateTime;
+            }
+        }catch(IOException){}
+        catch(UnauthorizedAccessException){}
+        return File.GetLastWriteTime(file);
+    }
     void Reload(){
         updating=true;dates.Items.Clear();int todayIndex=-1;
-        foreach(string d in Directory.GetDirectories(Data).OrderByDescending(x=>File.GetLastWriteTimeUtc(Path.Combine(x,"issue.json")))){
-            string n=Path.GetFileName(d);string file=Path.Combine(d,"issue.json");
-            if(!System.Text.RegularExpressions.Regex.IsMatch(n,@"^\d{4}-\d\d-\d\d(?:_[a-f0-9]{12})?$")||!File.Exists(file))continue;
+        var archives=Directory.GetDirectories(Data).Select(d=>Path.GetFileName(d))
+            .Where(n=>System.Text.RegularExpressions.Regex.IsMatch(n,@"^\d{4}-\d\d-\d\d(?:_[a-f0-9]{12})?$")&&File.Exists(Path.Combine(Data,n,"issue.json")))
+            .Select(n=>new {Name=n,Time=IssueTime(Path.Combine(Data,n,"issue.json"))}).OrderByDescending(x=>x.Time);
+        foreach(var archive in archives){
+            string n=archive.Name;
             if(n==CurrentFolder())todayIndex=dates.Items.Count;
-            dates.Items.Add(new ComboBoxItem{Tag=n,Content=n.Substring(0,10)+"   "+File.GetLastWriteTime(file).ToString("HH:mm:ss")});
+            dates.Items.Add(new ComboBoxItem{Tag=n,Content=n.Substring(0,10)+"   "+archive.Time.ToString("HH:mm:ss")});
         }
         if(dates.Items.Count>0)dates.SelectedIndex=Math.Max(0,todayIndex);
         updating=false;
@@ -240,11 +266,60 @@ partial class Reader:Window {
         Add(notes,Txt(T("読む意義","为什么值得读"),14,Green,true));Add(notes,Txt(p.why,14,Ink),4);
         Add(notes,Txt(T("新規性と限界","创新与局限"),14,Green,true),10);Add(notes,Txt(p.innovation,14,Ink),4);
         Add(detail,Box(notes,"#EFF8F4",10,16),17);
-        Add(detail,Txt(issue.language=="ja"?T("抄録の日本語訳","日文摘要"):T("抄録の中国語訳","中文摘要"),17,Ink,true),18);
+        bool translated=!String.IsNullOrWhiteSpace(p.abstractEn);
+        string english=translated?p.abstractEn:p.@abstract;
+        var translationLabel=issue.language=="ja"?T("抄録の日本語訳","日文摘要"):T("抄録の中国語訳","中文摘要");
+        var englishHeading=Txt(translated?"Abstract  ·  "+T("英訳","英文译文"):"Abstract",17,Ink,true);
+        var translationHeading=Txt(translationLabel,17,Ink,true);
+        bool hasBody=p.bodyTranslations!=null&&p.bodyTranslations.Length>0;
+        bodyHeading=Txt(T("本文の重要箇所の翻訳","正文重点翻译"),17,Ink,true);
+        var outlineHeading=Txt(T("論文の構成","论文大纲"),17,Ink,true);
+        var jump=Row();
+        foreach(var h in new[]{englishHeading,translationHeading,bodyHeading,outlineHeading}){
+            if(h==englishHeading&&String.IsNullOrWhiteSpace(english))continue;
+            if(h==bodyHeading&&!hasBody&&String.IsNullOrEmpty(p.bodyNotice))continue;
+            var target=h;
+            var link=Btn(h==englishHeading?"Abstract":h.Text,delegate{
+                double y=target.TranslatePoint(new Point(0,0),detail).Y;
+                paperScroll.ScrollToVerticalOffset(y+4);
+            });
+            link.Padding=new Thickness(12,4,12,4);link.MinHeight=29;
+            link.Foreground=B(Green);link.BorderBrush=B(Line);
+            if(h==bodyHeading&&hasBody){
+                link.Background=B("#DEF5ED");link.BorderBrush=B("#9FDACE");
+                link.ToolTip=p.bodyTranslations.Length+T(" 件の対訳と PDF ページ"," 段重点翻译，可对照原文和 PDF 页码");
+            }
+            jump.Children.Add(Gap(link,jump.Children.Count>0?7:0));
+        }
+        Add(detail,jump,16);
+        if(!String.IsNullOrWhiteSpace(english)){
+            Add(detail,englishHeading,17);
+            Add(detail,Txt(english,15,Ink),7);
+            if(translated)Add(detail,Expand(T("抄録の原文を表示","对照原摘要"),p.@abstract),10);
+        }
+        Add(detail,translationHeading,19);
         Add(detail,Txt(p.translation,15,Ink),7);
-        Add(detail,Expand(T("抄録の原文を表示","对照原摘要"),p.@abstract),10);
+        if(hasBody){
+            Add(detail,bodyHeading,22);
+            Add(detail,Txt(p.bodyTranslations.Length+T(" 箇所の抜粋訳です。ページ番号は保存した PDF の先頭から数えます。"," 段正文节译，页码从已下载 PDF 的首页算起。"),12,Muted),3);
+            foreach(var part in p.bodyTranslations){
+                var stack=new StackPanel();
+                var title=Split(0);
+                Place(title,Tag(part.label,Green,"#E0F4EE"),0,0);
+                Place(title,Txt(T("PDF  ","PDF 第 ")+part.page+T(" ページ"," 页"),12,Muted,true),1,0);
+                Add(stack,title);
+                Add(stack,Txt(part.translation,15,Ink),9);
+                Add(stack,Expand(T("原文と照合","对照正文原文"),part.original),10);
+                var panel=Box(stack,"#F8FBFA",9,14);
+                panel.BorderBrush=B(Line);panel.BorderThickness=new Thickness(1);
+                Add(detail,panel,11);
+            }
+        }else if(!String.IsNullOrWhiteSpace(p.bodyNotice)){
+            Add(detail,bodyHeading,20);
+            Add(detail,Txt(p.bodyNotice,14,Muted),7);
+        }
         string origin=p.headingSource=="outline"?T("PDF のしおり","PDF 书签"):p.headingSource=="text"?T("PDF 本文の見出し","PDF 正文标题"):T("抄録から推定","仅据摘要推断");
-        Add(detail,Txt(T("論文の構成","论文大纲"),17,Ink,true),20);Add(detail,Txt(T("根拠 · ","依据 · ")+origin,12,Muted),2);
+        Add(detail,outlineHeading,20);Add(detail,Txt(T("根拠 · ","依据 · ")+origin,12,Muted),2);
         for(int i=0;i<p.outline.Length;i++)Add(detail,Txt((i+1)+".   "+p.outline[i],14,Ink),7);
         if(p.headings!=null&&p.headings.Length>0)Add(detail,Expand(T("抽出した見出しを確認","核对提取的原始标题"),String.Join("\n",p.headings)),13);
         if(p.authors!=null&&p.authors.Length>0)Add(detail,Txt(T("著者    ","作者    ")+String.Join(", ",p.authors),12,Muted),17);
@@ -281,21 +356,35 @@ partial class Reader:Window {
             state.Text=msg;state.ToolTip=msg;Alert(msg);File.WriteAllText(Path.Combine(Data,"last-error.txt"),msg);
         }
     }
-    public void RenderPreview(string path,int item){
+    public void RenderPreview(string path,int item,bool body=false){
         if(item==-1)Configure();else if(issue!=null&&item<issue.items.Length) SelectPaper(item);
         var target=new RenderTargetBitmap(1190,850,96,96,PixelFormats.Pbgra32);
         var c=(FrameworkElement)Content;c.Measure(new Size(1190,850));c.Arrange(new Rect(0,0,1190,850));c.UpdateLayout();
+        if(body&&bodyHeading!=null&&bodyHeading.Parent==detail){
+            paperScroll.ScrollToVerticalOffset(bodyHeading.TranslatePoint(new Point(0,0),detail).Y+4);
+            c.UpdateLayout();
+        }
         target.Render(c);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(target));using(var stream=File.Create(path))encoder.Save(stream);
     }
     [STAThread] public static int Main(string[] args) {
         try{
             bool render=args.Length>=2&&args[0]=="--preview",auto=args.Contains("--daily");
-            if(render){new Reader(false,true).RenderPreview(args[1],args.Length>2?Int32.Parse(args[2]):0);return 0;}
+            if(render){new Reader(false,true).RenderPreview(args[1],args.Length>2?Int32.Parse(args[2]):0,args.Contains("--body"));return 0;}
             if(auto&&(DateTime.Today.DayOfWeek==DayOfWeek.Sunday||DateTime.Today.DayOfWeek==DayOfWeek.Saturday))return 0;
-            bool created;
-            wake=new EventWaitHandle(false,EventResetMode.AutoReset,Personal?"Local\\MaterialsDaily_cn_62ec9":"Local\\LabPapers_jp_302da",out created);
-            if(!created){wake.Set();return 0;}
-            var app=new Application();app.Run(new Reader(auto,false));return 0;
+            if(args.Contains("--scheduled"))return RunScheduled();
+            bool created,delivery=args.Contains("--show-result");
+            string key=WindowKey;
+            delivered=new EventWaitHandle(false,EventResetMode.AutoReset,key+"_report");
+            requested=new EventWaitHandle(false,EventResetMode.AutoReset,key+"_run");
+            wake=new EventWaitHandle(false,EventResetMode.AutoReset,key,out created);
+            if(!created){
+                if(delivery)delivered.Set();
+                else {wake.Set();if(auto)requested.Set();}
+                return 0;
+            }
+            var app=new Application();var reader=new Reader(auto,false);
+            if(delivery)delivered.Set();
+            app.Run(reader);return 0;
         } catch(Exception e){File.WriteAllText(Path.Combine(Data,"desktop-error.log"),e.ToString());return 1;}
     }
 }

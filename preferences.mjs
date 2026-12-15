@@ -39,7 +39,9 @@ export function readPreferences(root) {
     return {id:t.id,name,query};
   });
   if(new Set(topics.map(t=>t.id)).size!==topics.length||new Set(topics.map(t=>t.query.toLowerCase())).size!==topics.length)fail();
-  return {language,months,count,fromDate,toDate,includeReviews,includePreprints,topics,profile,engine,databases,models};
+  // 两种界面均优先正式版，预印本只在用户允许时补位。
+  return {language,months,count,fromDate,toDate,includeReviews,includePreprints,topics,profile,engine,databases,models,
+    preferPublished:true};
 }
 export function dataPath() {
   const custom=process.env.LABPAPERS_DATA_DIR;

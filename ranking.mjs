@@ -1,4 +1,4 @@
-import { defaultTopics } from './sources.mjs';
+import { defaultTopics, publicationTier } from './sources.mjs';
 
 // 用标题和摘要做可复现的候选排序。以下信号只表示值得进一步核读，不判定论文是否首创。
 const words = value => String(value ?? '').normalize('NFKC').toLowerCase()
@@ -10,13 +10,14 @@ const pdfs = p => Array.isArray(p.pdfUrls) ? p.pdfUrls.filter(Boolean) : [];
 
 function descriptor(p) {
   const doi = doiOf(p);
+  const tier = publicationTier(p);
   const title = words(p.title).replace(/^preprint\s+|(?:\s+preprint|\s+version \d+|\s+v\d+)$/g, '');
   const tokens = new Set(title.split(' ').filter(w => !/^(?:the|a|an|and|for|in|of|to|on|with|by|from|via)$/.test(w)));
   const authors = words(p.authors?.[0]).split(' ').filter(w => w.length > 1);
   const arxiv = /(?:10\.48550\/arxiv\.|arxiv\.org\/(?:abs|pdf)\/)(\d{4}\.\d{4,5})/i.exec(doi || p.url)?.[1];
   return {
     p, doi, arxiv, authors, tokens, title, canonical: compact(title),
-    preprint: p.type === 'preprint' || !!arxiv || /chemrxiv|biorxiv|medrxiv|arxiv/i.test(p.venue),
+    tier, preprint: tier > 0,
     time: Date.parse(p.date) || 0
   };
 }
@@ -120,7 +121,7 @@ function score(row, latest) {
     - (review ? 4 : 0) - (abstract.length < 150 ? 1.5 : 0);
 }
 
-export function shortlist(papers, history = [], perTopic = 6) {
+export function shortlist(papers, history = [], perTopic = 6, { preferPublished = false } = {}) {
   if (!Number.isInteger(perTopic) || perTopic < 1) throw new RangeError('每个主题的候选数应为正整数。');
   const seen = history.map(descriptor);
   const candidates = papers.filter(p => p?.title && p.topic).map(descriptor);
@@ -135,6 +136,8 @@ export function shortlist(papers, history = [], perTopic = 6) {
     groups.push(group);
   }
   const topics = new Map(candidates.map(c => [c.p.topic, []]));
+  const byVersion = (a, b) => preferPublished ? a.tier - b.tier : 0;
+  const byScore = (a, b) => b.score - a.score || b.time - a.time;
   for (const group of groups) {
     if (group.some(row => seen.some(old => duplicate(row, old)))) continue;
     for (const row of group) {
@@ -143,10 +146,18 @@ export function shortlist(papers, history = [], perTopic = 6) {
       row.p = { ...row.p, pdfUrls: [...new Set(sources.flatMap(s => pdfs(s.p)))] };
       row.score = score(row, latest);
     }
-    const best = group.sort((a, b) => Number(!!b.p.pdfUrls.length) - Number(!!a.p.pdfUrls.length)
+    const best = group.sort((a, b) => byVersion(a, b) || Number(!!b.p.pdfUrls.length) - Number(!!a.p.pdfUrls.length)
       || Number(a.preprint) - Number(b.preprint) || b.score - a.score || b.time - a.time)[0];
     topics.get(best.p.topic).push(best);
   }
-  return [...topics.values()].flatMap(rows => rows.sort((a, b) => b.score - a.score || b.time - a.time)
-    .slice(0, perTopic).map(row => row.p));
+  const rows = [...topics.values()].flatMap(group => group.sort((a, b) => byVersion(a, b) || byScore(a, b))
+    .slice(0, perTopic));
+  if (!preferPublished) return rows.map(row => row.p);
+  // 先去重、排除历史，再按整期的最低篇数补位。已有两篇就不为凑第三篇引入预印本。
+  const selected = rows.filter(row => row.tier === 0);
+  for (const tier of [1, 2]) {
+    if (selected.length >= 2) break;
+    selected.push(...rows.filter(row => row.tier === tier).sort(byScore).slice(0, 2 - selected.length));
+  }
+  return selected.map(row => row.tier ? { ...row.p, type: 'preprint' } : row.p);
 }

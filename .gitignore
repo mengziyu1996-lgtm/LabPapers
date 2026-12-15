@@ -1,6 +1,8 @@
 # Windows アプリとビルド生成物
 node_modules/
 LabPapers.exe
+MaterialsDaily.exe
+release/
 app.ico
 *.pdb
 *.zip
@@ -20,5 +22,8 @@ reports/
 downloads/
 *.pdf
 issue.json
+last-scheduled.json
+run.lock
+*.part
 .vs/
 .vscode/

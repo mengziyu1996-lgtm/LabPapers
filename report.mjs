@@ -1,4 +1,4 @@
-import { topicName } from './analysis.mjs';
+import { isEnglishAbstract, topicName } from './analysis.mjs';
 
 const zh = {
   modelSettings: '所用 CLI 与请求的模型设置', defaultModel: 'CLI 默认',
@@ -6,6 +6,7 @@ const zh = {
   original: '原题', preprint: '预印本', caution: '请留意预印本的同行评审状态及后续版本。',
   link: '原文与出处', local: '本地 PDF', pages: ' 页', source: '下载来源', noPdf: '未获取 PDF。',
   why: '为什么值得读', innovation: '创新与局限', abstract: '摘要中译', outline: '论文大纲',
+  english: '英文原文', translated: '英文译文', untranslated: '原文，暂无英译',
   bookmark: 'PDF 书签', text: 'PDF 正文标题', inferred: '摘要推断', warning: '本次检索提示',
   evidence: '导读依据题名、摘要和可提取的章节信息。摘要推断的大纲不代表原文章节。正式引用时请核对论文版本和全文。'
 };
@@ -15,6 +16,7 @@ const ja = {
   original: '原題', preprint: 'プレプリント', caution: '査読状況と最新版の有無をご確認ください。',
   link: '論文の掲載ページ', local: '保存した PDF', pages: ' ページ', source: 'PDF の入手先', noPdf: 'PDF を取得できませんでした。',
   why: '読む意義', innovation: '新規性と限界', abstract: '抄録の日本語訳', outline: '論文の構成',
+  english: '英語原文', translated: '英訳', untranslated: '原文、英訳なし',
   bookmark: 'PDF のしおり', text: 'PDF 本文の見出し', inferred: '抄録から推定', warning: '検索時の注意点',
   evidence: '論文紹介は原題、抄録、抽出できた章見出しに基づきます。抄録から推定した構成は実際の章立てとは限りません。引用時には論文の版と本文をご確認ください。'
 };
@@ -25,6 +27,41 @@ export function sourceName(p, language = 'zh') {
 }
 
 const escape = s => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/([\\`*_[\]<>])/g, '\\$1');
+function abstractText(value) {
+  return escape(value).trim().replace(/^([#+=-])/, '\\$1').replace(/^(\d{1,9})([.)])(?=\s)/, '$1\\$2')
+    .replace(/&(?=#?\w+;)/g, '&amp;').replace(/([~$])/g, '\\$1');
+}
+
+function abstracts(p, t) {
+  const original = typeof p.abstract === 'string' ? p.abstract.trim() : '';
+  const english = isEnglishAbstract(original);
+  const translated = !english && typeof p.abstractEn === 'string' && p.abstractEn.trim();
+  const first = translated || original;
+  const label = english ? t.english : translated ? t.translated : t.untranslated;
+  const lines = first ? ['### Abstract（' + label + '）', '', abstractText(first), ''] : [];
+  if (p.translation && abstractText(p.translation) !== abstractText(first)) {
+    lines.push('### ' + t.abstract, '', abstractText(p.translation), '');
+  }
+  return lines;
+}
+
+export function bodyMarkdown(p, language='zh') {
+  const jp=language==='ja';
+  const lines=[jp?'### 本文の重要箇所の翻訳':'### 正文重点翻译',''];
+  if(!p.bodyTranslations?.length) {
+    if (!p.bodyNotice) return [];
+    return [...lines,escape(p.bodyNotice),''];
+  }
+  for(const part of p.bodyTranslations) {
+    const page=Number(part.page);
+    const location=jp?'PDF '+page+' ページ':'PDF 第 '+page+' 页';
+    const ref=/^[\p{L}\p{N}_.-]+\.pdf$/iu.test(p.pdf) && Number.isInteger(page) && page>0
+      ? '['+location+'](./'+p.pdf+'#page='+page+')' : location;
+    lines.push('#### '+escape(part.label)+' · '+ref,'',abstractText(part.translation),'');
+  }
+  return lines;
+}
+
 function link(label, raw) {
   if (!URL.canParse(raw)) return '';
   const url = new URL(raw);
@@ -69,10 +106,15 @@ export function reportMarkdown(issue) {
     if (p.copyNote) lines.push(escape(diagnostics(p.copyNote, issue.language)), '');
     if (p.pdfWarning || !p.pdf) lines.push(escape(diagnostics(p.pdfWarning, issue.language) || t.noPdf), '');
     lines.push('**' + t.why + '**　' + escape(p.why), '', '**' + t.innovation + '**　' + escape(p.innovation), '',
-      '### ' + t.abstract, '', escape(p.translation), '', '### ' + t.outline + ' · ' + sourceName(p, issue.language), '',
+      ...abstracts(p, t), ...bodyMarkdown(p,issue.language), '### ' + t.outline + ' · ' + sourceName(p, issue.language), '',
       ...p.outline.map(s => '- ' + escape(s)), '');
   }
   lines.push('---', '', t.evidence, '');
+  if (issue.items.some(p=>p.bodyTranslations?.length)) {
+    lines.push(issue.language==='ja'
+      ? '本文の翻訳は抜粋です。ページ番号は保存した PDF の先頭から数えます。原文はアプリで確認できます。'
+      : '正文重点翻译为选段节译。页码按已下载 PDF 的首页起算，桌面应用内可展开对照原文。','');
+  }
   if (issue.warnings?.length) lines.push('### ' + t.warning, '', ...issue.warnings.map(w => '- ' + escape(diagnostics(w, issue.language))));
   return lines.join('\n');
 }

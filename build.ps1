@@ -23,7 +23,8 @@ try {
     $canvas.Dispose()
     $bmp.Dispose()
     $refs = @('WPF\PresentationFramework.dll','WPF\PresentationCore.dll','WPF\WindowsBase.dll','System.Xaml.dll','System.Web.Extensions.dll','System.Drawing.dll','System.Windows.Forms.dll') | ForEach-Object { '/r:'+(Join-Path $framework $_) }
-    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /nowarn:0649 /win32icon:app.ico /out:LabPapers.exe @refs Desktop.cs Settings.cs
+    $output = if (Test-Path -LiteralPath '.\personal.mode') { 'MaterialsDaily.exe' } else { 'LabPapers.exe' }
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /nowarn:0649 /win32icon:app.ico "/out:$output" @refs Desktop.cs Settings.cs Scheduler.cs
     if ($LASTEXITCODE -ne 0) {throw 'Desktop build failed'}
 } finally {
     Pop-Location

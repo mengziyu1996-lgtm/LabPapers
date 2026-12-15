@@ -127,11 +127,11 @@ partial class Reader {
         var clock=Field(x.time,5);clock.Width=73;
         if(!Personal){Add(autoBox,Pair(auto,clock,0),10);
             Add(autoBox,Txt(l("アプリの起動中のみ、PC の現地時刻で実行します。時刻は 24 時間表記です。","仅在应用已打开时按电脑当地时间运行。时间用 24 小时制。"),12,Muted),8);}
-        else Add(autoBox,Txt(l("月曜から金曜の 12:00（日本時間）。この PC の Codex で管理します。","工作日中午 12 点（日本时间），由本机 Codex 定时任务管理。"),13,Muted),8);
+        else Add(autoBox,Txt(l("月曜から金曜の正午に自動実行するには、同梱の Install-WeekdayTask.ps1 で登録します。","如需周一至周五中午 12 点运行，请用随附的 Install-WeekdayTask.ps1 注册 Windows 计划任务。"),13,Muted),8);
         Add(left,Card(autoBox),13);
         var privacy=new StackPanel();
         Add(privacy,Txt(l("データの取り扱い","数据与隐私"),15,Ink,true));
-        Add(privacy,Txt(l("検索語は選択したデータベースに送信されます。テーマ、検索式、論文情報、抄録、章見出しは分析に使う AI サービスへ送信されます。未公開の研究情報は入力しないでください。","检索词会发往所选数据库。主题、检索式、书目信息、摘要和章节标题会交给所用的 AI 服务。请勿输入未公开的研究资料。"),12,Muted),6);
+        Add(privacy,Txt(l("検索語は文献データベースへ、テーマ、検索式、書誌情報、抄録、見出しと本文抜粋は選択した AI サービスへ送信します。機密情報は入力しないでください。","检索词会发往所选数据库。主题、检索式、书目信息、摘要、章节标题和正文选段会交给所用的 AI 服务。请勿输入未公开的研究资料。"),12,Muted),6);
         Add(left,Card(privacy),13);
         var topics=new StackPanel();var title=Split(0);Place(title,Txt(l("研究テーマ","研究主题"),18,Ink,true),0,0);
         var clear=Btn(l("入力をクリア","清空示例"),()=>{});
@@ -184,7 +184,7 @@ partial class Reader {
         var cols=Pair(left,Gap(right,15),375);cols.Margin=new Thickness(24,16,24,16);cols.VerticalAlignment=VerticalAlignment.Top;
         Place(host,new ScrollViewer{Content=cols,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},0,1);
         var bottom=Split(0);bottom.Margin=new Thickness(24,0,24,0);
-        var msg=Txt(l("設定と論文はこの PC のユーザーごとに保存されます。","设置和论文保存在当前 Windows 用户的本地目录。"),12,Muted);Place(bottom,msg,0,0);
+        var msg=Txt(Personal?l("設定と論文はアプリの data フォルダーに保存されます。","设置和论文保存在本应用的 data 文件夹内。"):l("設定と論文はこの PC のユーザーごとに保存されます。","设置和论文保存在当前 Windows 用户的本地目录。"),12,Muted);Place(bottom,msg,0,0);
         Action capture=()=>{
             x.language=languages.SelectedIndex==0?"ja":"zh";x.engine=keys[combo.SelectedIndex];
             x.months=span.SelectedIndex<spans.Length?spans[span.SelectedIndex]:12;
@@ -225,7 +225,7 @@ partial class Reader {
         Place(bottom,buttons,1,0);Place(host,Box(bottom,"#FFFFFF",0,0),0,2);
         Content=host;
     }
-    ProcessStartInfo Node(string args){
+    static ProcessStartInfo Node(string args){
         var start=new ProcessStartInfo("node.exe",args){WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
         string node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
